@@ -58,3 +58,5 @@ exports.me = (req, res) => {
   if (!user) return res.status(404).json({ error: 'Usuario no encontrado' });
   return res.json({ user: safeUser(user) });
 };
+
+exports.getMe = exports.me;

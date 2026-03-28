@@ -2,6 +2,8 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { GoogleGenAI } = require('@google/genai');
+const User = require('../models/userModel');
+const { saveGeneration } = require('../db');
 
 const IMAGE_DIR = path.join(process.cwd(), 'public', 'images');
 
@@ -26,6 +28,7 @@ Follow these strict style guidelines:
 
 exports.generateImage = async (req, res) => {
   const prompt = (req.body.prompt || '').trim();
+  const userId = req.userId;
 
   if (!prompt) {
     return res.status(400).json({ error: 'El texto (prompt) es requerido' });
@@ -34,7 +37,17 @@ exports.generateImage = async (req, res) => {
     return res.status(400).json({ error: 'El prompt no puede superar los 1000 caracteres' });
   }
 
-  const filename = `${crypto.randomUUID()}.png`;
+  // ── Credit check ─────────────────────────────────────────────────────────
+  const credits = User.getCredits(userId);
+  if (credits === null) {
+    return res.status(404).json({ error: 'Usuario no encontrado' });
+  }
+  if (credits < 1) {
+    return res.status(402).json({ error: 'Créditos insuficientes. Adquiere más créditos para continuar.' });
+  }
+
+  const imageId = crypto.randomUUID();
+  const filename = `${imageId}.png`;
   const imagePath = path.join(IMAGE_DIR, filename);
 
   try {
@@ -59,7 +72,20 @@ exports.generateImage = async (req, res) => {
     fs.writeFileSync(imagePath, imageBuffer);
 
     const baseUrl = process.env.BASE_URL || `http://localhost:${process.env.PORT || 3000}`;
-    return res.json({ image_url: `${baseUrl}/public/images/${filename}` });
+    const imageUrl = `${baseUrl}/public/images/${filename}`;
+
+    // ── Deduct credit + persist generation record (atomic-ish) ─────────────
+    const deducted = User.deductCredits(userId);
+    if (!deducted) {
+      // Race condition: credits ran out between check and deduction
+      fs.unlinkSync(imagePath);
+      return res.status(402).json({ error: 'Créditos insuficientes. Adquiere más créditos para continuar.' });
+    }
+
+    saveGeneration({ id: imageId, userId, prompt, imageUrl });
+
+    const remainingCredits = User.getCredits(userId);
+    return res.json({ image_url: imageUrl, credits_remaining: remainingCredits });
 
   } catch (error) {
     console.error('[generateImage]', error?.message || error);

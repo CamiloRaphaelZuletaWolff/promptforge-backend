@@ -5,8 +5,12 @@ const cron = require('node-cron');
 const fs = require('fs');
 const path = require('path');
 const rateLimit = require('express-rate-limit');
+const { initDatabase } = require('./db');
 const imageRoutes = require('./routes/imageRoutes');
 const authRoutes = require('./routes/auth');
+
+// ── Initialize SQLite database ───────────────────────────────────────────────
+initDatabase();
 
 // ── Image cleanup cron job (every 6 hours) ──────────────────────────────────
 const IMAGES_DIR = path.join(process.cwd(), 'public', 'images');

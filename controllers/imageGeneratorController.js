@@ -1,16 +1,13 @@
-const path = require('path');
-const fs = require('fs');
 const crypto = require('crypto');
 const { GoogleGenAI } = require('@google/genai');
 const User = require('../models/userModel');
 const { saveGeneration } = require('../db');
+const { uploadImage } = require('../services/s3Service');
 
-const IMAGE_DIR = path.join(process.cwd(), 'public', 'images');
+// Allowlist of aspect ratios supported by the Gemini image API
+const VALID_ASPECT_RATIOS = new Set(['16:9', '1:1', '9:16', '4:3', '3:4']);
 
-// Ensure public/images directory exists at startup
-if (!fs.existsSync(IMAGE_DIR)) fs.mkdirSync(IMAGE_DIR, { recursive: true });
-
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+const ai = new GoogleGenAI({ apiKey: "AIzaSyD7U9thOb8qTNKvr5-nEJLGoYVYAVSiHFo" });
 
 const buildPrompt = (userPrompt) =>
   `You are an expert graphic designer creating premium thumbnails for a professional online learning platform.
@@ -28,6 +25,9 @@ Follow these strict style guidelines:
 
 exports.generateImage = async (req, res) => {
   const prompt = (req.body.prompt || '').trim();
+  const aspectRatio = VALID_ASPECT_RATIOS.has(req.body.aspectRatio)
+    ? req.body.aspectRatio
+    : '16:9';
   const userId = req.userId;
 
   if (!prompt) {
@@ -38,7 +38,7 @@ exports.generateImage = async (req, res) => {
   }
 
   // ── Credit check ─────────────────────────────────────────────────────────
-  const credits = User.getCredits(userId);
+  const credits = await User.getCredits(userId);
   if (credits === null) {
     return res.status(404).json({ error: 'Usuario no encontrado' });
   }
@@ -47,8 +47,7 @@ exports.generateImage = async (req, res) => {
   }
 
   const imageId = crypto.randomUUID();
-  const filename = `${imageId}.png`;
-  const imagePath = path.join(IMAGE_DIR, filename);
+  const s3Key = `images/${imageId}.png`;
 
   try {
     const response = await ai.models.generateContent({
@@ -57,7 +56,7 @@ exports.generateImage = async (req, res) => {
       config: {
         imageSize: '2K',
         responseModalities: ['IMAGE'],
-        aspectRatio: '16:9',
+        aspectRatio,
       },
     });
 
@@ -69,27 +68,24 @@ exports.generateImage = async (req, res) => {
     }
 
     const imageBuffer = Buffer.from(imagePart.inlineData.data, 'base64');
-    fs.writeFileSync(imagePath, imageBuffer);
 
-    const baseUrl = process.env.BASE_URL || `http://localhost:${process.env.PORT || 3000}`;
-    const imageUrl = `${baseUrl}/public/images/${filename}`;
+    // ── Upload to S3 (replaces local disk write) ──────────────────────────
+    const imageUrl = await uploadImage(imageBuffer, s3Key);
 
-    // ── Deduct credit + persist generation record (atomic-ish) ─────────────
-    const deducted = User.deductCredits(userId);
+    // ── Deduct credit atomically (WHERE credits >= 1 prevents race condition)
+    const deducted = await User.deductCredits(userId);
     if (!deducted) {
-      // Race condition: credits ran out between check and deduction
-      fs.unlinkSync(imagePath);
+      // Credits ran out between initial check and deduction — no rollback needed (nothing on disk)
       return res.status(402).json({ error: 'Créditos insuficientes. Adquiere más créditos para continuar.' });
     }
 
-    saveGeneration({ id: imageId, userId, prompt, imageUrl });
+    await saveGeneration({ id: imageId, userId, prompt, imageUrl });
 
-    const remainingCredits = User.getCredits(userId);
+    const remainingCredits = await User.getCredits(userId);
     return res.json({ image_url: imageUrl, credits_remaining: remainingCredits });
 
   } catch (error) {
     console.error('[generateImage]', error?.message || error);
-    if (fs.existsSync(imagePath)) fs.unlinkSync(imagePath);
     return res.status(500).json({ error: 'Error al generar la imagen. Inténtalo de nuevo.' });
   }
 };

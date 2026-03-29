@@ -25,12 +25,12 @@ exports.register = async (req, res) => {
     return res.status(400).json({ error: 'La contraseña debe tener mínimo 8 caracteres' });
   }
 
-  if (User.findOne({ email })) {
+  if (await User.findOne({ email })) {
     return res.status(409).json({ error: 'El email ya está registrado' });
   }
 
   const hashedPassword = await bcrypt.hash(password, BCRYPT_ROUNDS);
-  const user = User.create({ email, password: hashedPassword, credits: 20 });
+  const user = await User.create({ email, password: hashedPassword, credits: 20 });
 
   const token = signToken(user.id);
   return res.status(201).json({ token, user: safeUser(user) });
@@ -43,7 +43,7 @@ exports.login = async (req, res) => {
     return res.status(400).json({ error: 'Email y contraseña son requeridos' });
   }
 
-  const user = User.findOne({ email });
+  const user = await User.findOne({ email });
   if (!user || !(await bcrypt.compare(password, user.password))) {
     // Mismo mensaje para no revelar si el email existe
     return res.status(401).json({ error: 'Credenciales inválidas' });
@@ -53,8 +53,8 @@ exports.login = async (req, res) => {
   return res.json({ token, user: safeUser(user) });
 };
 
-exports.me = (req, res) => {
-  const user = User.findById(req.userId);
+exports.me = async (req, res) => {
+  const user = await User.findById(req.userId);
   if (!user) return res.status(404).json({ error: 'Usuario no encontrado' });
   return res.json({ user: safeUser(user) });
 };

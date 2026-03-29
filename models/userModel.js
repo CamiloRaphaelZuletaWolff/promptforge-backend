@@ -9,28 +9,27 @@ const {
 
 const User = {
   findOne({ email }) {
-    return getUserByEmail(email);
+    return getUserByEmail(email); // Promise
   },
 
   findById(id) {
-    return getUserById(id);
+    return getUserById(id); // Promise
   },
 
-  create({ email, password, credits = 20 }) {
-    if (getUserByEmail(email)) return null; // duplicate guard
+  async create({ email, password, credits = 20 }) {
+    if (await getUserByEmail(email)) return null; // duplicate guard
     const id = crypto.randomUUID();
-    dbCreateUser({ id, email, password, credits });
+    await dbCreateUser({ id, email, password, credits });
     return getUserById(id);
   },
 
   getCredits(userId) {
-    return getUserCredits(userId);
+    return getUserCredits(userId); // Promise
   },
 
+  // Returns Promise<boolean> — true if deduction succeeded
   deductCredits(userId, amount = 1) {
-    const result = deductCredits(userId, amount);
-    // changes === 0 means the user didn't have enough credits
-    return result.changes > 0;
+    return deductCredits(userId, amount);
   },
 };
 
